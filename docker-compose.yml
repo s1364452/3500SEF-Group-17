@@ -1,0 +1,28 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: lms-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-lms_root_password}
+      MYSQL_DATABASE: ${DB_NAME:-lms}
+      MYSQL_USER: ${DB_USER:-lms}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-lms_dev_password}
+      TZ: Asia/Hong_Kong
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "${DB_PORT:-3306}:3306"
+    volumes:
+      - lms_mysql_data:/var/lib/mysql
+      # Grants the app user rights on the test database too (runs on first start only)
+      - ./database/docker-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-lms_root_password}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  lms_mysql_data:
