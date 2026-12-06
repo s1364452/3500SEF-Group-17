@@ -21,7 +21,6 @@ export function createApp() {
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
 
-  // Security headers
   app.use((_req, res, next) => {
     res.set({
       'X-Content-Type-Options': 'nosniff',
@@ -35,7 +34,6 @@ export function createApp() {
 
   app.use(express.json({ limit: '4mb' }));
 
-  // While the demo data is being reset the tables are rebuilt, so pause other API calls briefly.
   app.locals.resetting = false;
   app.use('/api', (_req, res, next) => {
     if (app.locals.resetting) return res.status(503).json({ error: 'Demo data is being reset. Please try again in a few seconds.' });
@@ -43,7 +41,6 @@ export function createApp() {
   });
   app.use(loadUser);
 
-  // Activity log of every state-changing API call (NFR: traceability)
   app.use('/api', (req, res, next) => {
     if (req.method !== 'GET') {
       res.on('finish', () => {
@@ -64,8 +61,6 @@ export function createApp() {
     }
   });
 
-  // "Reset demo data" button (manager only): restores the original seeded demo state.
-  // Disable on a shared deployment with ALLOW_DEMO_RESET=false.
   app.post('/api/admin/reset-demo', requireRole('manager'), ah(async (_req, res) => {
     if (!config.allowDemoReset) throw forbidden('Demo reset is disabled on this server.');
     if (app.locals.resetting) throw conflict('A reset is already running.');
@@ -76,7 +71,7 @@ export function createApp() {
     } finally {
       app.locals.resetting = false;
     }
-    res.clearCookie(COOKIE, { path: '/' }); // all sessions are cleared by the reset
+    res.clearCookie(COOKIE, { path: '/' });
     res.json({ ok: true });
   }));
 
@@ -98,8 +93,6 @@ export function createApp() {
   app.use(express.static(publicDir, { index: 'index.html', maxAge: 0 }));
   app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 
-  // Central error handler: JSON for API errors, never leaks stack traces.
-  // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Malformed JSON body.' });
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Upload is too large.' });
