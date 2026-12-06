@@ -1,9 +1,3 @@
-// Demo data seeder.
-// 1. Inserts reference master data (warehouses, storage bins, users, drivers, customers).
-// 2. Plays realistic scenarios through the REAL REST API (in-process), with a simulated
-//    clock so tracking histories, bills and movements are spread over the last two weeks.
-//    Because everything goes through the same business logic as the live app, the seeded
-//    data is always internally consistent.
 import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { createApp } from '../app.js';
@@ -11,7 +5,6 @@ import { config } from '../config/config.js';
 import { tx, query, setClock, closePool } from '../config/db.js';
 
 export const DEMO_ACCOUNTS = [
-  // email, name, role, phone, extra
   { email: 'customer@lms.demo', name: 'Emily Tsang', role: 'customer', phone: '9123 4567', company: null, address: 'Flat 12B, Tower 3, Grand Garden, 18 Argyle Street, Mong Kok', zone: 'KLN' },
   { email: 'harbourbites@lms.demo', name: 'Jason Lam', role: 'customer', phone: '9234 5678', company: 'Harbour Bites Bakery Ltd', address: 'Shop 5, G/F, 22 Hollywood Road, Central', zone: 'HKI' },
   { email: 'gadgets@lms.demo', name: 'Ivy Ho', role: 'customer', phone: '9345 6789', company: 'Kowloon Gadget Store', address: 'Unit 1203, Sino Centre, 582 Nathan Road, Mong Kok', zone: 'KLN' },
@@ -43,7 +36,6 @@ async function insertMasterData() {
       const [r] = await c.query('INSERT INTO warehouses (code, name, address, district, zone_id, phone) VALUES (?,?,?,?,?,?)',
         [w.code, w.name, w.address, w.district, zone[w.zone], w.phone]);
       wh[w.code] = r.insertId;
-      // Storage places: aisles A–D, 8 bins each. Each bin holds one package (class diagram: storage place 0..1 package).
       for (const aisle of ['A', 'B', 'C', 'D']) {
         for (let i = 1; i <= 8; i++) {
           await c.query('INSERT INTO storage_locations (warehouse_id, code, zone_label, capacity) VALUES (?,?,?,1)',
@@ -74,7 +66,6 @@ async function insertMasterData() {
   });
 }
 
-/** Minimal API client that keeps one session cookie per account. */
 class Client {
   constructor(base, email) { this.base = base; this.email = email; this.cookie = null; }
   async login() {
@@ -100,7 +91,6 @@ class Client {
   get(p) { return this.call('GET', p); }
 }
 
-// A tiny 1x1 PNG used as the "signature" for seeded proofs of delivery.
 const SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 export async function seed({ quiet = false } = {}) {
@@ -115,15 +105,12 @@ export async function seed({ quiet = false } = {}) {
   await new Promise((r) => server.once('listening', r));
   const base = `http://127.0.0.1:${server.address().port}`;
 
-  // Simulated clock starting 13 days ago at 09:00 HKT (01:00 UTC)
   const start = new Date();
   start.setUTCDate(start.getUTCDate() - 13);
   start.setUTCHours(1, 0, 0, 0);
-  // The last scripted event is ~11:30 HKT on day 13; if that is still in the future, shift everything back a day.
   if (start.getTime() + 13 * 86_400_000 + 3.5 * 3_600_000 > Date.now() - 5 * 60_000) start.setUTCDate(start.getUTCDate() - 1);
   let t = start.getTime();
   const at = (dayOffset, hour, minute = 0) => {
-    // HKT hour -> UTC
     const d = new Date(start.getTime());
     d.setUTCDate(d.getUTCDate() + dayOffset);
     d.setUTCHours(hour - 8, minute, 0, 0);
@@ -154,7 +141,6 @@ export async function seed({ quiet = false } = {}) {
     }
     const nextLoc = (code) => locs[code].shift();
 
-    // ---- helpers that drive the real API ----
     const order = async (client, o) => (await client.post('/orders', {
       service_level: 'standard', ...o,
       pickup_zone_id: zone[o.pickup_zone], delivery_zone_id: zone[o.delivery_zone],
@@ -185,7 +171,6 @@ export async function seed({ quiet = false } = {}) {
     const gadgetBase = { sender_name: 'Kowloon Gadget Store', sender_phone: '9345 6789', pickup_address: 'Unit 1203, Sino Centre, 582 Nathan Road, Mong Kok', pickup_zone: 'KLN' };
     const surfBase = { sender_name: 'Sai Kung Surf Co.', sender_phone: '9456 7890', pickup_address: '8 See Cheung Street, Sai Kung', pickup_zone: 'NT' };
 
-    // ============ Day 0–2: completed deliveries ============
     at(0, 9, 30);
     const o1 = await order(gadgets, { ...gadgetBase, recipient_name: 'Michael Chow', recipient_phone: '9876 1122', delivery_address: 'Room 1805, 9 Queen\'s Road Central, Central', delivery_zone: 'HKI', packages: [P('Wireless earbuds x 20', 2.4, 30, 20, 15, { declared_value: 3200 })] });
     tick(5);
@@ -198,7 +183,6 @@ export async function seed({ quiet = false } = {}) {
     await receive('TYD', o3.packages[0].tracking_number);
     await receive('TYD', o3.packages[1].tracking_number);
     at(1, 8, 30);
-    // Earbuds start at Kwun Tong but go to the Island: transfer to Chai Wan first (sequence diagram)
     const tr1 = (await whKT.post('/warehouse/transfers', { tracking_number: o1.packages[0].tracking_number, to_warehouse_id: wh.CWD, reason: 'Route via Island depot' })).transfer;
     tick(20); await mgr.post(`/warehouse/transfers/${tr1.id}/assign-driver`, { driver_id: drvId.cw });
     tick(30); await drv.cw.post(`/warehouse/transfers/${tr1.id}/dispatch`);
@@ -211,7 +195,6 @@ export async function seed({ quiet = false } = {}) {
     at(2, 9); const [d1] = await assign([o1.packages[0].tracking_number], 'cw', day(2));
     at(2, 10, 30); await deliver('cw', d1.id, 'Reception — Alice Ma');
 
-    // ============ Day 3–5: Emily's history, a failed-then-redelivered parcel ============
     at(3, 10);
     const o4 = await order(emily, { ...emilyBase, recipient_name: 'Peter Tsang', recipient_phone: '9988 7766', delivery_address: 'Flat 3C, 45 Shing Mun Road, Tsuen Wan', delivery_zone: 'NT', packages: [P('Birthday gift box', 1.2, 30, 25, 12)] });
     at(3, 16); await receive('KTH', o4.packages[0].tracking_number);
@@ -228,7 +211,6 @@ export async function seed({ quiet = false } = {}) {
     at(5, 15); const [d5] = await assign([o5.packages[0].tracking_number], 'kt', day(5));
     at(5, 16); await deliver('kt', d5.id, 'Karen Lo');
 
-    // ============ Day 6–8: rejection -> return; return completed ============
     at(6, 10);
     const o6 = await order(gadgets, { ...gadgetBase, recipient_name: 'Brian Kwok', recipient_phone: '9012 3344', delivery_address: 'Flat 8D, 12 Shan Tong Road, Tai Po', delivery_zone: 'NT', packages: [P('Bluetooth speaker', 2.1, 28, 18, 18, { declared_value: 899 })] });
     at(6, 15); await receive('TYD', o6.packages[0].tracking_number);
@@ -243,7 +225,6 @@ export async function seed({ quiet = false } = {}) {
     at(8, 9); const [d7] = await assign([o7.packages[0].tracking_number], 'cw', day(8));
     at(8, 11); await deliver('cw', d7.id, 'Alan Yu');
 
-    // ============ Day 9–11: exceptions waiting for the manager ============
     at(9, 10);
     const o8 = await order(surf, { ...surfBase, recipient_name: 'Olivia Cheng', recipient_phone: '6543 2109', delivery_address: 'Flat 2A, 1 Tung Chung Waterfront Road, Tung Chung', delivery_zone: 'ISL', packages: [P('Stand-up paddle (deflated)', 9.5, 90, 40, 30)] });
     at(9, 14); await receive('TYD', o8.packages[0].tracking_number);
@@ -258,7 +239,6 @@ export async function seed({ quiet = false } = {}) {
     at(11, 12); await runToDoor('ty', d9.id);
     await drv.ty.post(`/deliveries/${d9.id}/fail`, { reason: 'Recipient rejected — packaging damaged', rejected: true });
 
-    // ============ Day 11–13: work in progress for the live demo ============
     at(11, 10);
     const o10 = await order(bakery, { ...bakeryBase, recipient_name: 'Tsim Sha Tsui Café', recipient_phone: '2366 1188', delivery_address: 'Shop 3, 20 Ashley Road, Tsim Sha Tsui', delivery_zone: 'KLN', packages: [P('Pastry boxes (chilled) — box 1', 4.0, 40, 30, 20, { is_fragile: true }), P('Pastry boxes (chilled) — box 2', 4.0, 40, 30, 20, { is_fragile: true }), P('Bread loaves', 3.5, 45, 30, 20)] });
     at(11, 15);
@@ -274,12 +254,10 @@ export async function seed({ quiet = false } = {}) {
     await receive('KTH', o11.packages[0].tracking_number);
     await receive('KTH', o12.packages[0].tracking_number);
     await receive('KTH', o13.packages[0].tracking_number);
-    // Transfer requested (Island parcel waiting at Kwun Tong) — awaiting a driver
     tick(10);
     await whKT.post('/warehouse/transfers', { tracking_number: o11.packages[0].tracking_number, to_warehouse_id: wh.CWD, reason: 'Island delivery — move to Chai Wan depot' });
 
     at(13, 8, 30);
-    // Driver Chan Tai Man has a mixed task list today
     const [d12] = await assign([o12.packages[0].tracking_number], 'kt', day(13));
     const [d13] = await assign([o13.packages[0].tracking_number], 'kt', day(13));
     await assign([o10.packages[0].tracking_number], 'kt', day(13));
@@ -288,7 +266,6 @@ export async function seed({ quiet = false } = {}) {
     await drv.kt.post(`/deliveries/${d13.id}/status`, { status: 'OUT_FOR_DELIVERY' });
     tick(10); await drv.kt.post(`/deliveries/${d12.id}/pickup`);
 
-    // A transfer currently on the road (Tsing Yi -> Kwun Tong)
     at(13, 9, 30);
     const o14 = await order(surf, { ...surfBase, recipient_name: 'Kelvin Shum', recipient_phone: '9787 5656', delivery_address: 'Flat 11A, 2 Hong Ning Road, Kwun Tong', delivery_zone: 'KLN', packages: [P('Skateboard deck', 2.2, 82, 22, 12)] });
     tick(30); await receive('TYD', o14.packages[0].tracking_number);
@@ -296,7 +273,6 @@ export async function seed({ quiet = false } = {}) {
     const tr2 = (await whTY.post('/warehouse/transfers', { tracking_number: o14.packages[0].tracking_number, to_warehouse_id: wh.KTH, driver_id: drvId.ty, reason: 'Deliver from Kowloon hub' })).transfer;
     tick(25); await drv.ty.post(`/warehouse/transfers/${tr2.id}/dispatch`);
 
-    // Received but not yet shelved; and fresh orders awaiting drop-off
     at(13, 10);
     const o15 = await order(surf, { ...surfBase, recipient_name: 'Hannah Yeung', recipient_phone: '6890 1234', delivery_address: 'Flat 7B, 5 Po Tai Street, Ma On Shan', delivery_zone: 'NT', packages: [P('Beach towels x 4', 1.9, 40, 30, 15)] });
     tick(40); await whTY.post('/warehouse/receive', { tracking_number: o15.packages[0].tracking_number, warehouse_id: wh.TYD });
@@ -308,7 +284,6 @@ export async function seed({ quiet = false } = {}) {
     const cancelled = await order(gadgets, { ...gadgetBase, recipient_name: 'Test Customer', recipient_phone: '9000 0000', delivery_address: 'Flat 1A, 1 Nathan Road, Tsim Sha Tsui', delivery_zone: 'KLN', packages: [P('USB-C cables x 50', 2.0, 30, 20, 10)] });
     tick(5); await gadgets.post(`/orders/${cancelled.id}/cancel`);
 
-    // Extra inventory waiting at the Tsing Yi and Chai Wan warehouses (ready for assignment)
     at(13, 10, 40);
     const stock = [
       ['TYD', surf, surfBase, 'Mei Foo Fitness Club', '2745 0011', 'G/F, 9 Broadway, Mei Foo', 'KLN', 'Yoga mats x 6', 4.2],
@@ -323,7 +298,6 @@ export async function seed({ quiet = false } = {}) {
       tick(6); await receive(whCode, o.packages[0].tracking_number); tick(4);
     }
 
-    // ============ Finance, incidents & tasks ============
     at(13, 11);
     const fin = c['finance@lms.demo'];
     const bills = (await fin.get('/billing/bills')).bills;
@@ -349,7 +323,6 @@ export async function seed({ quiet = false } = {}) {
     await mgr.call('PUT', `/tasks/${all.find((x) => x.title.startsWith('Cycle count')).id}`, { status: 'DONE' });
     await mgr.call('PUT', `/tasks/${all.find((x) => x.title.startsWith('Re-label')).id}`, { status: 'IN_PROGRESS' });
 
-    // Older notifications are marked read so the demo starts with a clean bell.
     setClock(null);
     await query('UPDATE notifications SET is_read = 1 WHERE created_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY)');
     await query('DELETE FROM audit_logs');
