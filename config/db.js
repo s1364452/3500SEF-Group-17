@@ -3,13 +3,11 @@ import { config } from './config.js';
 
 let pool;
 
-// Optional simulated clock (unix seconds). Only the demo seeder sets it, so that
-// seeded history is spread over past days. When null, real time is used.
 let clock = null;
 export function setClock(date) {
   clock = date ? Math.floor(date.getTime() / 1000) : null;
 }
-/** Current time as seen by the application (respects the seed clock). */
+
 export const now = () => (clock ? new Date(clock * 1000) : new Date());
 export const today = () => now().toISOString().slice(0, 10);
 
@@ -23,7 +21,7 @@ export function getPool() {
       timezone: 'Z',
       charset: 'utf8mb4',
     });
-    // All DATETIME values are stored and read as UTC
+
     pool.on('connection', (conn) => conn.query("SET time_zone = '+00:00'"));
   }
   return pool;
@@ -54,7 +52,6 @@ export async function one(sql, params = []) {
   return rows[0] || null;
 }
 
-/** Run fn(conn) inside a transaction; commits on success, rolls back on error. */
 export async function tx(fn) {
   return withConn(async (conn) => {
     try {
